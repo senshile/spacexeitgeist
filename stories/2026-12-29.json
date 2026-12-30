@@ -1,10 +1,11 @@
 {
   "date": "2026-12-29",
-  "topic": "Space station cooling repair",
+  "topic": "Space station cooling restored after spacewalk repairs",
   "sentences": [
-    "The International Space Station’s cooling system is working normally again.",
-    "A pump failed on December 21, and NASA switched off nonessential equipment to keep the station cool.",
-    "Astronauts Anil Menon and Joshua Kutryk replaced it over three spacewalks, finishing on Tuesday after nearly six and a half hours outside."
+    "The International Space Station has full cooling again after astronauts Anil Menon of NASA and Joshua Kutryk of Canada completed repairs during a Tuesday spacewalk.",
+    "A pump circulating heat-removing ammonia failed December 21, forcing NASA to switch off nonessential equipment.",
+    "That left no backup, and a second failure could have forced severe power cuts and possibly sent NASA's crew home.",
+    "The replacement pump is running normally, and flight controllers plan to keep monitoring it."
   ],
   "sources": [
     {
@@ -12,7 +13,7 @@
       "url": "https://spaceflightnow.com/2026/12/29/successful-spacewalk-complete-replacement-coolant-pump-up-and-running/"
     },
     {
-      "name": "SpacePolicyOnline",
+      "name": "SpacePolicyOnline.com",
       "url": "https://spacepolicyonline.com/news/iss-cooling-loop-b-back-in-operation/"
     }
   ]
