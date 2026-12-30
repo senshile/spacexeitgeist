@@ -56,8 +56,18 @@ class EngineTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         shutil.copytree(ROOT / "site", self.root / "site")
         shutil.copy(ROOT / "settings.json", self.root)
+        self.configure(stories_per_day=1)
+        self.addCleanup(setattr, update, "SPARE", update.SPARE)
+        update.SPARE = 0
         (self.root / "stories").mkdir()
         self.before = self.html()
+
+    def configure(self, **changes):
+        path = self.root / "settings.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+
+    def sent(self, call, message=0):
+        return self.fake.calls[call]["messages"][message]["content"][0]["text"]
 
     def html(self):
         return (self.root / "site/index.html").read_text("utf-8")
@@ -73,7 +83,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.before, self.html())
         self.assertEqual([], list((self.root / "stories").iterdir()))
         if says:
-            self.assertIn(says, self.fake.calls[-1]["messages"][0]["content"])
+            self.assertIn(says, self.sent(-1, -1))
 
     def test_good_story_is_saved(self):
         summary = self.go(reply(draft()), reply(verdict()))
@@ -81,7 +91,7 @@ class EngineTest(unittest.TestCase):
         self.assertIn("clouds &amp; winds", page_now)
         self.assertIn("<!--date-->January 4, 2027<!--/date-->", page_now)
         self.assertIn(f'<a href="{A}">Site &amp; Co</a>', page_now)
-        self.assertEqual(GOOD, json.loads((self.root / "stories/2027-01-04.json").read_text("utf-8"))["sentences"])
+        self.assertEqual(GOOD, json.loads((self.root / "stories/2027-01-04.json").read_text("utf-8"))["stories"][0]["sentences"])
         self.assertIn("passed the fact check", summary)
 
     def test_a_second_run_replaces_the_first(self):
@@ -97,7 +107,7 @@ class EngineTest(unittest.TestCase):
 
     def test_rejected_draft_gets_one_rewrite(self):
         self.go(reply(draft(GOOD[:2])), reply(draft()), reply(verdict()))
-        self.assertIn("Write 3 to 5", self.fake.calls[1]["messages"][0]["content"])
+        self.assertIn("Write 3 to 5", self.sent(1, -1))
 
     def test_copied_wording(self):
         copied = ["Lark arrived at Venus on Sunday after a long cruise."] + GOOD[1:]
@@ -116,13 +126,69 @@ class EngineTest(unittest.TestCase):
 
     def test_failed_fact_check(self):
         self.refused(reply(draft()), reply(verdict(False)), reply(draft()), reply(verdict(False)))
-        self.assertIn("Wrong date", self.fake.calls[2]["messages"][0]["content"])
+        self.assertIn("Wrong date", self.sent(2, -1))
 
     def test_main_event_needs_two_sites(self):
         self.refused(reply(draft()), reply(verdict(by=(A,))), reply(draft()), reply(verdict(by=(A,))))
 
-    def test_checker_must_open_sources_and_cover_every_sentence(self):
-        self.refused(reply(draft()), reply(verdict(), pages=()), reply(draft()), reply(verdict(count=2)))
+    def test_checker_must_cover_every_sentence(self):
+        self.refused(reply(draft()), reply(verdict(count=2)), reply(draft()), reply(verdict(count=2)))
+
+    def test_checker_gets_source_text_and_no_web_tools(self):
+        self.go(reply(draft()), reply(verdict()))
+        self.assertIn(PAGE, self.sent(1))
+        self.assertIn("Lark arrives", self.sent(1))
+        self.assertNotIn("tools", self.fake.calls[1])
+
+    def test_unreadable_source_is_refused(self):
+        self.refused(reply(draft(), text=""), reply(draft(), text=""), says="no readable text")
+
+    def test_rewrite_continues_both_conversations(self):
+        self.go(reply(draft()), reply(verdict(False)), reply(draft(), pages=()), reply(verdict()))
+        self.assertEqual(3, len(self.fake.calls[2]["messages"]))
+        self.assertEqual(3, len(self.fake.calls[3]["messages"]))
+        self.assertNotIn(PAGE, self.sent(3, -1))        # already shown, so not paid for twice
+        self.assertEqual({"type": "ephemeral"}, self.fake.calls[0]["messages"][0]["content"][0]["cache_control"])
+
+    def other(self, topic="Moon"):
+        """A second story, from its own pair of reports."""
+        urls = (A + topic, B + "/" + topic)
+        return [reply({**draft(urls=urls), "topic": topic}, pages=urls), reply(verdict(by=urls))]
+
+    def test_several_stories(self):
+        self.configure(stories_per_day=2)
+        summary = self.go(reply(draft()), reply(verdict()), *self.other("Moon & Mars"))
+        self.assertIn("Lark", self.sent(2).split("Already handled")[1])
+        self.assertIn("<h2>Moon &amp; Mars</h2>", self.html())
+        self.assertIn("2 of 2 stories", summary)
+        self.go(reply(draft()), reply(verdict()), reply(draft([], ())))
+        self.assertNotIn("<h2>", self.html())           # yesterday's extras do not linger
+
+    def test_failed_story_is_left_out_and_replaced(self):
+        self.configure(stories_per_day=2)
+        update.SPARE = 1
+        bad = [reply(draft()), reply(verdict(False))] * 2
+        self.assertIn("2 of 2", self.go(*bad, *self.other("Moon"), *self.other("Mars")))
+        self.assertIn("Lark (could not be confirmed)", self.sent(4))
+
+    def test_giving_up_on_a_rewrite_does_not_end_the_run(self):
+        update.SPARE = 1
+        self.assertIn("1 of 1", self.go(reply(draft()), reply(verdict(False)), reply(draft([], ())), *self.other()))
+
+    def test_same_report_cannot_be_used_twice(self):
+        self.configure(stories_per_day=2)
+        self.assertIn("1 of 2", self.go(reply(draft()), reply(verdict()), reply(draft()), reply(draft())))
+        self.assertIn("already uses this report", self.sent(3, -1))
+
+    def test_cost_limit_stops_new_stories(self):
+        self.configure(stories_per_day=5, max_cost_per_run=0.01)
+        self.assertIn("1 of 5", self.go(reply(draft()), reply(verdict())))
+
+    def test_cost_counts_cached_tokens(self):
+        budget = update.Budget(1)
+        budget.add("checker", "claude-sonnet-5-6", NS(input_tokens=1_000_000, output_tokens=100_000,
+                   cache_read_input_tokens=1_000_000, cache_creation_input_tokens=1_000_000))
+        self.assertAlmostEqual(2 + 1 + 0.10 + 2.50, budget.cost)
 
     def test_outdated(self):
         self.refused(reply(draft()), reply(verdict(outdated=True)), reply(draft()), reply(verdict(outdated=True)))
@@ -145,20 +211,18 @@ class EngineTest(unittest.TestCase):
 
     def test_works_without_the_headline_service(self):
         self.go(reply(draft()), reply(verdict()), headlines=lambda *_: [])
-        self.assertIn("Use web search", self.fake.calls[0]["messages"][0]["content"])
+        self.assertIn("Use web search", self.sent(0))
 
     def test_recent_stories_are_passed_on(self):
         for day in ("2027-01-02", "2026-12-01"):
             (self.root / f"stories/{day}.json").write_text(json.dumps({"sentences": [f"Old {day}."]}))
         self.go(reply(draft()), reply(verdict()))
-        sent = self.fake.calls[0]["messages"][0]["content"]
+        sent = self.sent(0)
         self.assertIn("Old 2027-01-02", sent)
         self.assertNotIn("Old 2026-12-01", sent)
 
     def test_blocked_sites(self):
-        settings = json.loads((self.root / "settings.json").read_text())
-        settings["blocked_sites"] = ["beta.example"]
-        (self.root / "settings.json").write_text(json.dumps(settings))
+        self.configure(blocked_sites=["beta.example"])
         self.refused(reply(draft()), reply(draft()), says="cannot be used")
         self.assertEqual(["beta.example"], self.fake.calls[0]["tools"][0]["blocked_domains"])
 

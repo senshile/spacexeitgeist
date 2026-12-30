@@ -30,7 +30,7 @@ jobs:
           python-version: "3.13"
       - run: pip install -r agent/requirements.txt
 
-      - name: Write and check the story
+      - name: Write and check the stories
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
@@ -48,7 +48,7 @@ jobs:
 
           case "$MODE" in
             auto)
-              git commit -m "Story for $DAY"
+              git commit -m "Stories for $DAY"
               git push origin "HEAD:$BRANCH"
               gh workflow run publish-site.yml --ref "$BRANCH"
               ;;
@@ -58,10 +58,10 @@ jobs:
               done
               NEW="story/$DAY-$GITHUB_RUN_ID"
               git switch -c "$NEW"
-              git commit -m "Story for $DAY"
+              git commit -m "Stories for $DAY"
               git push origin "$NEW"
-              { cat "$RUNNER_TEMP/report.md"; echo; echo "Merge to publish this story. Close it to keep the current one."; } > "$RUNNER_TEMP/pr.md"
-              gh pr create --base "$BRANCH" --head "$NEW" --title "Story for $DAY" --body-file "$RUNNER_TEMP/pr.md"
+              { cat "$RUNNER_TEMP/report.md"; echo; echo "Merge to publish these stories. Close it to keep the current page."; } > "$RUNNER_TEMP/pr.md"
+              gh pr create --base "$BRANCH" --head "$NEW" --title "Stories for $DAY" --body-file "$RUNNER_TEMP/pr.md"
               ;;
             *) echo "publish_mode must be approve or auto"; exit 1 ;;
           esac
