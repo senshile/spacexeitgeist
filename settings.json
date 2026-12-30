@@ -1,0 +1,10 @@
+{
+  "publish_mode": "approve",
+  "timezone": "America/New_York",
+  "writer_model": "claude-sonnet-5-6",
+  "checker_model": "claude-sonnet-5-6",
+  "hours_of_news": 48,
+  "max_words": 80,
+  "avoid_repeating_days": 7,
+  "blocked_sites": []
+}

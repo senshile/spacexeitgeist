@@ -1,0 +1,67 @@
+name: Daily story
+
+on:
+  schedule:
+    - cron: "17 6 * * *"          # 6:17 every morning
+      timezone: "America/New_York"
+  workflow_dispatch:               # adds a "Run workflow" button
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: daily-story
+
+jobs:
+  story:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r agent/requirements.txt
+
+      - name: Write and check the story
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          python agent/update.py --report "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish it or ask for approval
+        run: |
+          MODE=$(python -c "import json; print(json.load(open('settings.json'))['publish_mode'])")
+          DAY=$(basename "$(ls stories/*.json | sort | tail -1)" .json)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/index.html stories
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+
+          case "$MODE" in
+            auto)
+              git commit -m "Story for $DAY"
+              git push origin "HEAD:$BRANCH"
+              gh workflow run publish-site.yml --ref "$BRANCH"
+              ;;
+            approve)
+              for OLD in $(gh pr list --state open --json number,headRefName --jq '.[] | select(.headRefName | startswith("story/")) | .number'); do
+                gh pr close "$OLD" --delete-branch --comment "Replaced by a newer story."
+              done
+              NEW="story/$DAY-$GITHUB_RUN_ID"
+              git switch -c "$NEW"
+              git commit -m "Story for $DAY"
+              git push origin "$NEW"
+              { cat "$RUNNER_TEMP/report.md"; echo; echo "Merge to publish this story. Close it to keep the current one."; } > "$RUNNER_TEMP/pr.md"
+              gh pr create --base "$BRANCH" --head "$NEW" --title "Story for $DAY" --body-file "$RUNNER_TEMP/pr.md"
+              ;;
+            *) echo "publish_mode must be approve or auto"; exit 1 ;;
+          esac
